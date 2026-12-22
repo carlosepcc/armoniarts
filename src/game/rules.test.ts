@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CARDS_CATALOG,
   FACTIONS,
   RESOURCE_MATERIALS,
   FOOTPRINT_SHAPES,
@@ -19,10 +20,12 @@ import {
   getTileTraversalCost,
   isTileWalkableForUnit,
   canPlaceStructureOnGrid,
+  canTowerTargetUnit,
   findWalkablePathOnGrid,
   advanceStructureLifecycle,
   calculateCardUpgradeRequirements,
   checkSkirmishOutcome,
+  resolveCardForFaction,
 } from './rules';
 import { TileCell } from './types';
 
@@ -242,3 +245,49 @@ test('6. Unit stats, tactical movement speed scale, and short few-tiles ranged r
   assert.equal(checkSkirmishOutcome(0, 500), 'defeat');
   assert.equal(calculateCardUpgradeRequirements(1).duplicatesRequired, 2);
 });
+
+test('7. StarCraft 5-Card Domination Wars Roster & Single-Target Ground/Air Defense Tower', () => {
+  // Exact 5 cards in catalog: 1 harvester spawner, 2 combat spawners, 1 defense tower, 1 AoE spell
+  assert.equal(CARDS_CATALOG.length, 5);
+
+  const martianCards = CARDS_CATALOG.map((c) => resolveCardForFaction(c, 'martians'));
+  const gonnCards = CARDS_CATALOG.map((c) => resolveCardForFaction(c, 'gonn'));
+  const qentauriCards = CARDS_CATALOG.map((c) => resolveCardForFaction(c, 'qentauri'));
+
+  // Martians (Terran): Centro de Mando (VCE), Barracones (Marine), Fábrica (Goliat), Búnker, Cañón Yamato
+  assert.equal(martianCards[0].name, 'Centro de Mando');
+  assert.equal(martianCards[0].unitArchetype?.name, 'VCE');
+  assert.equal(martianCards[1].name, 'Barracones');
+  assert.equal(martianCards[1].unitArchetype?.name, 'Marine');
+  assert.equal(martianCards[2].name, 'Fábrica');
+  assert.equal(martianCards[2].unitArchetype?.name, 'Goliat');
+  assert.equal(martianCards[3].name, 'Búnker');
+  assert.equal(martianCards[4].name, 'Cañón Yamato');
+
+  // Gonn (Zerg): Hatchery (Zángano), Estanque de generación (Zergling), Cubil de hidraliscos (Hidralisco), Colonia de Esporas, Plaga de Esporas
+  assert.equal(gonnCards[0].name, 'Hatchery');
+  assert.equal(gonnCards[0].unitArchetype?.name, 'Zángano');
+  assert.equal(gonnCards[1].name, 'Estanque de generación');
+  assert.equal(gonnCards[1].unitArchetype?.name, 'Zergling');
+  assert.equal(gonnCards[2].name, 'Cubil de hidraliscos');
+  assert.equal(gonnCards[2].unitArchetype?.name, 'Hidralisco');
+  assert.equal(gonnCards[3].name, 'Colonia de Esporas');
+  assert.equal(gonnCards[4].name, 'Plaga de Esporas');
+
+  // Qentauri (Protoss): Nexo (Sonda), Acceso (Zealot), Núcleo cibernético (Dragón), Cañón de Fotones, Tormenta Psiónica
+  assert.equal(qentauriCards[0].name, 'Nexo');
+  assert.equal(qentauriCards[0].unitArchetype?.name, 'Sonda');
+  assert.equal(qentauriCards[1].name, 'Acceso');
+  assert.equal(qentauriCards[1].unitArchetype?.name, 'Zealot');
+  assert.equal(qentauriCards[2].name, 'Núcleo cibernético');
+  assert.equal(qentauriCards[2].unitArchetype?.name, 'Dragón');
+  assert.equal(qentauriCards[3].name, 'Cañón de Fotones');
+  assert.equal(qentauriCards[4].name, 'Tormenta Psiónica');
+
+  // Defense tower card is single-target and attacks both ground and air
+  const turretCard = CARDS_CATALOG.find((c) => c.functionalRole === 'role_defense_turret')!;
+  assert.equal(turretCard.singleTargetOnly, true);
+  assert.equal(canTowerTargetUnit(turretCard.targetDomains, ['ground']), true);
+  assert.equal(canTowerTargetUnit(turretCard.targetDomains, ['air']), true);
+});
+

@@ -46,14 +46,14 @@ export default function App() {
   const [essenceShards, setEssenceShards] = useState<number>(150);
   const [unopenedChests, setUnopenedChests] = useState<number>(2);
 
-  // Hand & Deck cycle state
+  // Hand & Deck cycle state (4 cards in hand + 1 next card = 5 core cards per race)
   const [handCardIds, setHandCardIds] = useState<string[]>([
     'card_peon_lodge',
     'card_vanguard_barracks',
     'card_arcane_sanctum',
     'card_resonance_spire',
   ]);
-  const [nextCardId, setNextCardId] = useState<string>('card_swift_rangers');
+  const [nextCardId, setNextCardId] = useState<string>('card_spell_solar_barrage');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [isCameraTransformed, setIsCameraTransformed] = useState<boolean>(false);

@@ -356,10 +356,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
                     </div>
 
-                    {/* Clean Short Card Title Plate */}
+                    {/* Clean StarCraft Structure Title + Unit Produced Subtitle */}
                     <div className="relative z-10 w-full text-center mt-auto pt-1 pointer-events-none">
-                      <div className="text-[10px] sm:text-xs font-extrabold text-amber-50 drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] leading-tight truncate">
+                      <div className="text-[10px] sm:text-xs font-extrabold text-amber-50 drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)] leading-tight truncate">
                         {getShortCardTitle(card.name)}
+                      </div>
+                      <div className="text-[8px] sm:text-[10px] font-bold text-amber-300/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] leading-tight truncate">
+                        {card.unitArchetype
+                          ? card.unitArchetype.name
+                          : card.category === 'defense'
+                          ? 'Tierra / Aire'
+                          : 'Área'}
                       </div>
                     </div>
                   </button>

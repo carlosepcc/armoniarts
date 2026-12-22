@@ -228,8 +228,8 @@ export const SanctumModal: React.FC<SanctumModalProps> = ({
           </div>
         </div>
 
-        {/* 4x2 Cards Grid — Fits all 8 Cards on Screen Without Scrolling */}
-        <div className="grid grid-cols-4 gap-2 sm:gap-3">
+        {/* 5-Card StarCraft Roster Grid — Fits All 5 Cards on Screen Without Scrolling */}
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 sm:gap-3">
           {CARDS_CATALOG.map((rawCard: CardDefinition) => {
             const card = resolveCardForFaction(rawCard, playerFactionId);
             const prog = cardLevels[card.id] ?? { cardId: card.id, level: 1, duplicates: 2 };
@@ -237,11 +237,12 @@ export const SanctumModal: React.FC<SanctumModalProps> = ({
             const canUpgrade =
               prog.duplicates >= req.duplicatesRequired && essenceShards >= req.essenceShardCost;
             const isFocused = focusedCardId === card.id;
-            const shortWords = card.name.split(' ');
-            const shortTitle =
-              shortWords.length <= 2
-                ? card.name
-                : `${shortWords[0]} ${shortWords[shortWords.length - 1]}`;
+
+            const roleSubtitle = card.unitArchetype
+              ? `Produce: ${card.unitArchetype.name}`
+              : card.category === 'defense'
+              ? 'Tierra y Aire · 1 Obj.'
+              : 'Daño en Área';
 
             return (
               <div
@@ -266,11 +267,11 @@ export const SanctumModal: React.FC<SanctumModalProps> = ({
                     </span>
                   </div>
                   <div className="text-[10px] sm:text-xs font-extrabold text-white leading-tight truncate px-0.5">
-                    {shortTitle}
+                    {card.name}
                   </div>
-                  <p className="hidden sm:line-clamp-1 text-[11px] text-slate-400 px-0.5">
-                    {card.description}
-                  </p>
+                  <div className="text-[9px] sm:text-[11px] font-semibold text-amber-300/90 truncate px-0.5">
+                    {roleSubtitle}
+                  </div>
                 </div>
 
                 <button

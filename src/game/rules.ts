@@ -24,6 +24,7 @@ import {
   TraversalDomain,
   UnitRole,
 } from './types';
+import { KR_CARD_ARTWORK, KR_FACTION_PORTRAITS } from './kingdomRushArt';
 
 // ============================================================================
 // 0. CONSTANTS & TILEMAP GEOMETRY (24x32)
@@ -605,22 +606,22 @@ export function checkSkirmishOutcome(
 }
 
 // ============================================================================
-// 5. LAYERED FACTIONS CATALOG: GONN, MARTIANS, QENTAURI (STARCRAFT VIBE)
+// 5. LAYERED FACTIONS CATALOG: GONN, MARTIANS, QENTAURI (STARCRAFT ROSTER)
 // ============================================================================
 
 export const FACTIONS: Record<FactionId, FactionConfig> = {
   gonn: {
     id: 'gonn',
     name: 'Enjambre Gonn',
-    inspirationTag: 'Bio-Swarm (Zerg-like)',
+    inspirationTag: 'Bio-Swarm (Zerg)',
     tagline: 'Evolución mutagénica, velocidad depredadora y proliferación implacable.',
-    lore: 'Organismos superadaptativos que metabolizan minerales y flora en Biomasa Mutagénica. Sus criaturas son más ligeras y veloces que cualquier ejército convencional.',
+    lore: 'Organismos superadaptativos que metabolizan minerales y flora en Biomasa Mutagénica. Sus estructuras orgánicas engendran Zánganos, Zerglings e Hidraliscos de manera autónoma.',
     essentialResourceName: 'Biomasa Mutagénica',
     essentialResourceUnit: 'Bio',
     primaryColor: '#a3e635',
     secondaryColor: '#3f6212',
     accentColor: '#c084fc',
-    avatarUrl: '/assets/art/faction_gonn.png',
+    avatarUrl: KR_FACTION_PORTRAITS.gonn,
     architectureStyle: 'bio_chitin',
     attributeMultipliers: {
       strength: 1.04,
@@ -630,43 +631,67 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     },
     roleSkins: {
       role_harvester_camp: {
-        name: 'Criadero de Zánganos',
-        unitName: 'Zángano Gonn',
-        description: 'Incuba recolectores orgánicos de alta agilidad metabólica.',
+        name: 'Hatchery',
+        unitName: 'Zángano',
+        description: 'Criadero orgánico (2x1). Produce autónomamente Zánganos recolectores.',
         visualStyle: 'gonn_hive',
       },
       role_melee_spawner: {
-        name: 'Fosa de Despedazadores',
-        unitName: 'Despedazador Gonn',
-        description: 'Engendra depredadores cuerpo a cuerpo con garras quitinosas.',
+        name: 'Estanque de generación',
+        unitName: 'Zergling',
+        description: 'Spawning Pool (2x2). Engendra autónomamente veloces Zerglings cuerpo a cuerpo.',
         visualStyle: 'gonn_hive',
+        unitOverrides: {
+          id: 'unit_zergling',
+          role: 'melee',
+          isRanged: false,
+          visualScale: 0.96,
+          baseAttributes: {
+            strength: 15,
+            agility: 18,
+            mass: 11,
+            intelligence: 8,
+          },
+        },
       },
       role_ranged_spawner: {
-        name: 'Guarida de Escupidores',
-        unitName: 'Escupidor Ácido',
-        description: 'Produce cepas artilleras que lanzan espinas y ácido corrosivo.',
+        name: 'Cubil de hidraliscos',
+        unitName: 'Hidralisco',
+        description: 'Hydralisk Den (2x1). Produce autónomamente Hidraliscos artilleros a distancia.',
         visualStyle: 'gonn_hive',
+        unitOverrides: {
+          id: 'unit_hydralisk',
+          role: 'ranged',
+          isRanged: true,
+          visualScale: 1.05,
+          baseAttributes: {
+            strength: 12,
+            agility: 15,
+            mass: 11,
+            intelligence: 19,
+          },
+        },
       },
       role_heavy_spawner: {
-        name: 'Caverna de Behemoths',
-        unitName: 'Behemoth Quimérico',
-        description: 'Gesta colosos blindados de asedio capaces de demoler ciudadelas.',
+        name: 'Caverna de ultraliscos',
+        unitName: 'Ultralisco',
+        description: 'Ultralisk Cavern (2x2). Gesta colosos blindados de asedio.',
         visualStyle: 'gonn_hive',
       },
       role_defense_turret: {
-        name: 'Espina Simbiótica',
-        description: 'Tentáculo defensivo enraizado que perfora amenazas cercanas.',
+        name: 'Colonia de Esporas',
+        description: 'Torre defensiva orgánica (1x1) de objetivo único. Ataca tanto tierra como aire.',
         visualStyle: 'gonn_hive',
       },
       role_vanguard_drop: {
-        name: 'Eclosión de Enjambre',
-        unitName: 'Despedazador Gonn',
-        description: 'Eclosiona instantáneamente una manada de asalto en la casilla elegida.',
+        name: 'Canal de Nidus',
+        unitName: 'Zergling',
+        description: 'Despliega una manada de Zerglings en la casilla elegida.',
         visualStyle: 'gonn_hive',
       },
       role_orbital_strike: {
-        name: 'Lluvia de Esporas Ácidas',
-        description: 'Bombardeo biológico que corroe estructuras y tropas en el área.',
+        name: 'Plaga de Esporas',
+        description: 'Poder de un solo uso que inflige daño corrosivo en área a tropas y estructuras.',
         visualStyle: 'gonn_hive',
       },
       role_overcharge_shield: {
@@ -679,15 +704,15 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
   martians: {
     id: 'martians',
     name: 'Dominio Martians',
-    inspirationTag: 'Terran-Industrial (Terran-like)',
+    inspirationTag: 'Terran-Industrial (Terran)',
     tagline: 'Ingeniería balística, blindaje modular de titanio y doctrina táctica.',
-    lore: 'Colonos industriales de las bóvedas marcianas que refinan todo recurso en Aleación Marciana. Despliegan búnkeres modulares, infantería blindada y mechas de asedio.',
+    lore: 'Colonos industriales que refinan todo recurso en Aleación Marciana. Despliegan Centros de Mando, Barracones de Marines, Fábricas de Goliats y Búnkeres defensivos.',
     essentialResourceName: 'Aleación Marciana',
     essentialResourceUnit: 'Aleación',
     primaryColor: '#38bdf8',
     secondaryColor: '#0369a1',
     accentColor: '#f59e0b',
-    avatarUrl: '/assets/art/faction_martians.png',
+    avatarUrl: KR_FACTION_PORTRAITS.martians,
     architectureStyle: 'terran_steel',
     attributeMultipliers: {
       strength: 1.12,
@@ -697,47 +722,71 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     },
     roleSkins: {
       role_harvester_camp: {
-        name: 'Refinería de VCEs',
-        unitName: 'VCE Marciano',
-        description: 'Ensambla vehículos de construcción y extracción con cortadoras térmicas.',
+        name: 'Centro de Mando',
+        unitName: 'VCE',
+        description: 'Command Center anexo (2x1). Produce autónomamente obreros VCE (SCV).',
         visualStyle: 'martian_bunker',
       },
       role_melee_spawner: {
-        name: 'Barracón de Asalto',
-        unitName: 'Demoledor Táctico',
-        description: 'Entrena infantería pesada de choque con exo-armadura.',
+        name: 'Barracones',
+        unitName: 'Marine',
+        description: 'Barracks (2x2). Entrena autónomamente infantería Marine equipada con rifle Gauss.',
         visualStyle: 'martian_bunker',
+        unitOverrides: {
+          id: 'unit_marine',
+          role: 'ranged',
+          isRanged: true,
+          visualScale: 1.0,
+          baseAttributes: {
+            strength: 13,
+            agility: 15,
+            mass: 12,
+            intelligence: 16,
+          },
+        },
       },
       role_ranged_spawner: {
-        name: 'Academia de Fusileros Gauss',
-        unitName: 'Marine Gauss',
-        description: 'Despliega escuadrones con rifles electromagnéticos de largo alcance.',
+        name: 'Fábrica',
+        unitName: 'Goliat',
+        description: 'Factory (2x1). Construye autónomamente caminantes mecánicos Goliat de artillería.',
         visualStyle: 'martian_bunker',
+        unitOverrides: {
+          id: 'unit_goliath',
+          role: 'ranged',
+          isRanged: true,
+          visualScale: 1.18,
+          baseAttributes: {
+            strength: 16,
+            agility: 12,
+            mass: 16,
+            intelligence: 20,
+          },
+        },
       },
       role_heavy_spawner: {
-        name: 'Fábrica de Goliats',
-        unitName: 'Goliat de Asedio',
-        description: 'Construye caminantes blindados pesados para romper líneas defensivas.',
+        name: 'Taller de Tanques',
+        unitName: 'Tanque de asedio',
+        description: 'Produce Tanques de asedio pesados para demoler defensas.',
         visualStyle: 'martian_bunker',
       },
       role_defense_turret: {
-        name: 'Búnker Automático',
-        description: 'Torreta artillada de acero marciano con cañones rotativos.',
+        name: 'Búnker',
+        description: 'Torre defensiva blindada (1x1) de objetivo único. Ataca tanto tierra como aire.',
         visualStyle: 'martian_bunker',
       },
       role_vanguard_drop: {
-        name: 'Cápsula Orbital de Choque',
-        unitName: 'Demoledor Táctico',
-        description: 'Despliega una escuadra de choque mediante cápsulas de descenso.',
+        name: 'Nave de evacuación',
+        unitName: 'Marine',
+        description: 'Despliega Marines directamente en el campo de batalla.',
         visualStyle: 'martian_bunker',
       },
       role_orbital_strike: {
-        name: 'Bombardeo Táctico Yamato',
-        description: 'Descarga orbital de plasma sobre las coordenadas designadas.',
+        name: 'Cañón Yamato',
+        description: 'Poder de un solo uso que descarga plasma orbital de daño en área.',
         visualStyle: 'martian_bunker',
       },
       role_overcharge_shield: {
-        name: 'Inyección Stim-Nano',
+        name: 'Inyección Estimulante',
         description: 'Repara blindaje y sobrecarga los servos de combate aliados.',
         visualStyle: 'martian_bunker',
       },
@@ -746,15 +795,15 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
   qentauri: {
     id: 'qentauri',
     name: 'Cónclave Qentauri',
-    inspirationTag: 'Psionic Ascendancy (Protoss-like)',
+    inspirationTag: 'Psionic Ascendancy (Protoss)',
     tagline: 'Tecnología de transposición cristalina, escudos de éter y supremacía arcana.',
-    lore: 'Civilización ancestral que canaliza cualquier veta mineral o cristalina en Éter Psiónico. Sus unidades son menos numerosas pero poseen una potencia e inteligencia superiores.',
+    lore: 'Civilización ancestral que canaliza cualquier veta mineral en Éter Psiónico. Sus Nexos, Accesos, Núcleos Cibernéticos y Cañones de Fotones operan con precisión autónoma.',
     essentialResourceName: 'Éter Psiónico',
     essentialResourceUnit: 'Éter',
     primaryColor: '#22d3ee',
     secondaryColor: '#0e7490',
     accentColor: '#fbbf24',
-    avatarUrl: '/assets/art/faction_qentauri.png',
+    avatarUrl: KR_FACTION_PORTRAITS.qentauri,
     architectureStyle: 'psionic_crystal',
     attributeMultipliers: {
       strength: 1.16,
@@ -764,47 +813,71 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     },
     roleSkins: {
       role_harvester_camp: {
-        name: 'Nexo de Sondas',
-        unitName: 'Sonda Qentauri',
-        description: 'Transposiciona sondas levitantes de alta eficiencia psiónica.',
+        name: 'Nexo',
+        unitName: 'Sonda',
+        description: 'Nexus (2x1). Transposiciona autónomamente Sondas (Probes) recolectoras.',
         visualStyle: 'qentauri_pylon',
       },
       role_melee_spawner: {
-        name: 'Portal de Zelotes',
-        unitName: 'Templario Qentauri',
-        description: 'Invoca guerreros con hojas psiónicas y armadura dorada.',
+        name: 'Acceso',
+        unitName: 'Zealot',
+        description: 'Gateway (2x2). Invoca autónomamente guerreros Zealot con cuchillas psiónicas.',
         visualStyle: 'qentauri_pylon',
+        unitOverrides: {
+          id: 'unit_zealot',
+          role: 'melee',
+          isRanged: false,
+          visualScale: 1.08,
+          baseAttributes: {
+            strength: 18,
+            agility: 13,
+            mass: 16,
+            intelligence: 10,
+          },
+        },
       },
       role_ranged_spawner: {
-        name: 'Núcleo Cibernético',
-        unitName: 'Acechador de Fase',
-        description: 'Materializa tiradores cuánticos que disparan haces de antimateria.',
+        name: 'Núcleo cibernético',
+        unitName: 'Dragón',
+        description: 'Cybernetics Core (2x1). Materializa autónomamente caminantes Dragón (Dragoon) a distancia.',
         visualStyle: 'qentauri_pylon',
+        unitOverrides: {
+          id: 'unit_dragoon',
+          role: 'ranged',
+          isRanged: true,
+          visualScale: 1.16,
+          baseAttributes: {
+            strength: 14,
+            agility: 13,
+            mass: 14,
+            intelligence: 20,
+          },
+        },
       },
       role_heavy_spawner: {
-        name: 'Bahía de Colosos',
-        unitName: 'Arconte Colosal',
-        description: 'Invoca constructos supremos de asedio con lanzas térmicas.',
+        name: 'Instalación de robótica',
+        unitName: 'Reaver',
+        description: 'Robotics Facility (2x2). Invoca artillería pesada Reaver.',
         visualStyle: 'qentauri_pylon',
       },
       role_defense_turret: {
         name: 'Cañón de Fotones',
-        description: 'Pilar cristalino que condensa esferas de energía antimateria.',
+        description: 'Photon Cannon (1x1) de objetivo único. Ataca amenazas tanto de tierra como de aire.',
         visualStyle: 'qentauri_pylon',
       },
       role_vanguard_drop: {
-        name: 'Transposición de Guardia',
-        unitName: 'Templario Qentauri',
-        description: 'Teletransporta guerreros directamente al frente de batalla.',
+        name: 'Transporte Shuttle',
+        unitName: 'Zealot',
+        description: 'Transposiciona guerreros Zealot en la casilla elegida.',
         visualStyle: 'qentauri_pylon',
       },
       role_orbital_strike: {
         name: 'Tormenta Psiónica',
-        description: 'Desgarra la realidad con descargas de energía psiónica pura.',
+        description: 'Poder de un solo uso que desgarra un área con energía psiónica pura.',
         visualStyle: 'qentauri_pylon',
       },
       role_overcharge_shield: {
-        name: 'Armonía de Escudos',
+        name: 'Batería de Escudos',
         description: 'Restaura la matriz de integridad y potencia a las fuerzas aliadas.',
         visualStyle: 'qentauri_pylon',
       },
@@ -817,17 +890,41 @@ export function resolveCardForFaction(card: CardDefinition, factionId: FactionId
   const skin = faction.roleSkins[card.functionalRole];
   if (!skin) return card;
 
+  const baseArchetype = card.unitArchetype;
+  const overrides = skin.unitOverrides;
+  const factionArtwork = KR_CARD_ARTWORK[factionId]?.[card.functionalRole] ?? card.artworkUrl;
+
   return {
     ...card,
     name: skin.name,
     description: skin.description,
-    unitArchetype: card.unitArchetype
+    artworkUrl: factionArtwork,
+    unitArchetype: baseArchetype
       ? {
-          ...card.unitArchetype,
-          name: skin.unitName ?? card.unitArchetype.name,
+          ...baseArchetype,
+          ...overrides,
+          name: skin.unitName ?? overrides?.name ?? baseArchetype.name,
+          baseAttributes: overrides?.baseAttributes
+            ? { ...overrides.baseAttributes }
+            : { ...baseArchetype.baseAttributes },
+          traversableDomains: overrides?.traversableDomains
+            ? [...overrides.traversableDomains]
+            : [...baseArchetype.traversableDomains],
         }
       : undefined,
   };
+}
+
+/**
+ * Checks whether a defense tower can target a unit based on the unit's traversal domains.
+ * Single-target defense towers in Armonia can attack both ground ('ground' / 'water') and air ('air') units.
+ */
+export function canTowerTargetUnit(
+  towerTargetDomains: TraversalDomain[] = ['ground', 'water', 'air'],
+  unitDomains: TraversalDomain[] = ['ground']
+): boolean {
+  if (!towerTargetDomains || towerTargetDomains.length === 0) return false;
+  return unitDomains.some((domain) => towerTargetDomains.includes(domain));
 }
 
 // ============================================================================
@@ -882,15 +979,15 @@ export const RESOURCE_MATERIALS: Record<ResourceMaterialId, ResourceMaterialConf
 export const MAP_BIOMES: Record<MapBiomeId, MapBiomeConfig> = {
   map_korhal_basin: {
     id: 'map_korhal_basin',
-    name: 'Cuenca de Armonía (Multi-Sprite 1x1)',
-    subtitle: 'Un solo recurso funcional con sprites variados (Árboles, Cristales y Minerales)',
+    name: 'Pradera de Linirea (Multi-Sprite 1x1)',
+    subtitle: 'Estilo Kingdom Rush con praderas vibrantes, árboles, cristales y mineral',
     description:
-      'Todos los nodos 1x1 usan la Veta Primordial Mixta pero alternan sprites de flora, cristal y mineral para demostrar separación cosmética.',
-    waterColor: '#0f2942',
-    groundColor: '#3f7d3b',
-    groundAccentColor: '#4f9149',
-    cliffColor: '#334155',
-    mineralGroundColor: '#2f684e',
+      'Todos los nodos 1x1 usan la Veta Primordial Mixta sobre un campo de batalla vibrante estilo Ironhide.',
+    waterColor: '#1d9bf0',
+    groundColor: '#65a30d',
+    groundAccentColor: '#84cc16',
+    cliffColor: '#78716c',
+    mineralGroundColor: '#ca8a04',
     resourceRules: [
       { materialId: 'res_unified_flux', weight: 0.4, forcedSprite: 'sprite_bio_tree' },
       { materialId: 'res_unified_flux', weight: 0.35, forcedSprite: 'sprite_psionic_crystal' },
@@ -902,12 +999,12 @@ export const MAP_BIOMES: Record<MapBiomeId, MapBiomeConfig> = {
     name: 'Santuario Khaydarin (Física Separada)',
     subtitle: 'Sprites de Cristal transferidos a material con Dureza 2.7 y Complejidad 2.5',
     description:
-      'Separa los cristales en un segundo recurso real con dureza y complejidad psiónica superiores, haciendo que Qentauri y Martians destaquen de forma distinta.',
-    waterColor: '#0c1f38',
-    groundColor: '#2f6a56',
-    groundAccentColor: '#3b8068',
-    cliffColor: '#312e81',
-    mineralGroundColor: '#1e4e5f',
+      'Separa los cristales en un segundo recurso real con dureza y complejidad psiónica superiores.',
+    waterColor: '#0284c7',
+    groundColor: '#0d9488',
+    groundAccentColor: '#14b8a6',
+    cliffColor: '#4f46e5',
+    mineralGroundColor: '#0891b2',
     resourceRules: [
       { materialId: 'res_vespene_flora', weight: 0.5, forcedSprite: 'sprite_bio_tree' },
       { materialId: 'res_khaydarin_crystal', weight: 0.5, forcedSprite: 'sprite_psionic_crystal' },
@@ -919,11 +1016,11 @@ export const MAP_BIOMES: Record<MapBiomeId, MapBiomeConfig> = {
     subtitle: 'Mineral Férrico (Dureza 3.2) + Cristal Khaydarin + Biomasa',
     description:
       'Terreno volcánico-industrial donde coexisten los tres materiales con propiedades físicas diferenciadas.',
-    waterColor: '#1e1b2e',
-    groundColor: '#475569',
-    groundAccentColor: '#526277',
-    cliffColor: '#1e293b',
-    mineralGroundColor: '#3b4254',
+    waterColor: '#ea580c',
+    groundColor: '#78716c',
+    groundAccentColor: '#a8a29e',
+    cliffColor: '#44403c',
+    mineralGroundColor: '#b45309',
     resourceRules: [
       { materialId: 'res_martian_ore', weight: 0.45, forcedSprite: 'sprite_ferric_ore' },
       { materialId: 'res_khaydarin_crystal', weight: 0.3, forcedSprite: 'sprite_psionic_crystal' },
@@ -933,7 +1030,11 @@ export const MAP_BIOMES: Record<MapBiomeId, MapBiomeConfig> = {
 };
 
 // ============================================================================
-// 7. BASE FUNCTIONAL CARDS CATALOG (WITH BUILD DURATION & INITIAL COOLDOWN)
+// 7. CORE 5-CARD CATALOG PER RACE (DOMINATION WARS AUTONOMOUS FORMAT)
+//    - 1 Harvester Spawner Structure
+//    - 2 Combat Unit Spawner Structures (each produces 1 unit type autonomously)
+//    - 1 Single-Target Defense Tower (attacks Ground & Air)
+//    - 1 Single-Use AoE Damage Power Card
 // ============================================================================
 
 export const CARDS_CATALOG: CardDefinition[] = [
@@ -944,7 +1045,7 @@ export const CARDS_CATALOG: CardDefinition[] = [
     category: 'spawner',
     cost: 4,
     artworkUrl: '/assets/art/card_peon_lodge.png',
-    description: 'Estructura 2x1. Tras construirse y completar su cooldown inicial, genera recolectores.',
+    description: 'Estructura 2x1. Produce autónomamente recolectores (VCE, Zángano o Sonda).',
     footprintShape: 'bar_2x1',
     footprintOffsets: FOOTPRINT_SHAPES.bar_2x1,
     buildDurationSec: 4.0,
@@ -974,11 +1075,11 @@ export const CARDS_CATALOG: CardDefinition[] = [
   {
     id: 'card_vanguard_barracks',
     functionalRole: 'role_melee_spawner',
-    name: 'Barracón de Choque',
+    name: 'Barracones',
     category: 'spawner',
     cost: 5,
     artworkUrl: '/assets/art/card_vanguard_barracks.png',
-    description: 'Estructura 2x2. Entrena infantería cuerpo a cuerpo tras su tiempo de construcción.',
+    description: 'Estructura 2x2. Produce autónomamente la unidad básica de combate (Marine, Zergling o Zealot).',
     footprintShape: 'square_2x2',
     footprintOffsets: FOOTPRINT_SHAPES.square_2x2,
     buildDurationSec: 5.0,
@@ -986,7 +1087,7 @@ export const CARDS_CATALOG: CardDefinition[] = [
     spawnIntervalSec: 7.5,
     unitArchetype: {
       id: 'unit_guardian',
-      name: 'Guerrero de Choque',
+      name: 'Guerrero Básico',
       role: 'melee',
       traversableDomains: ['ground'],
       isRanged: false,
@@ -1008,11 +1109,11 @@ export const CARDS_CATALOG: CardDefinition[] = [
   {
     id: 'card_arcane_sanctum',
     functionalRole: 'role_ranged_spawner',
-    name: 'Núcleo de Artillería',
+    name: 'Fábrica / Artillería',
     category: 'spawner',
     cost: 6,
     artworkUrl: '/assets/art/card_arcane_sanctum.png',
-    description: 'Estructura 2x1. Produce unidades a distancia tras construirse y cargar su núcleo.',
+    description: 'Estructura 2x1. Produce autónomamente unidades de fuego pesado (Goliat, Hidralisco o Dragón).',
     footprintShape: 'bar_2x1',
     footprintOffsets: FOOTPRINT_SHAPES.bar_2x1,
     buildDurationSec: 5.5,
@@ -1020,15 +1121,15 @@ export const CARDS_CATALOG: CardDefinition[] = [
     spawnIntervalSec: 9.0,
     unitArchetype: {
       id: 'unit_weaver',
-      name: 'Tirador Táctico',
+      name: 'Artillero Pesado',
       role: 'ranged',
       traversableDomains: ['ground'],
       isRanged: true,
-      visualScale: 1.0,
+      visualScale: 1.05,
       baseAttributes: {
-        strength: 10,
-        agility: 15,
-        mass: 9,
+        strength: 12,
+        agility: 14,
+        mass: 12,
         intelligence: 19,
       },
     },
@@ -1040,51 +1141,19 @@ export const CARDS_CATALOG: CardDefinition[] = [
     },
   },
   {
-    id: 'card_colossus_foundry',
-    functionalRole: 'role_heavy_spawner',
-    name: 'Complejo de Asedio',
-    category: 'spawner',
-    cost: 9,
-    artworkUrl: '/assets/art/card_colossus_foundry.png',
-    description: 'Estructura pesada 2x2. Requiere construcción e incubación antes de desplegar colosos.',
-    footprintShape: 'square_2x2',
-    footprintOffsets: FOOTPRINT_SHAPES.square_2x2,
-    buildDurationSec: 7.0,
-    initialSpawnCooldownSec: 6.0,
-    spawnIntervalSec: 15.0,
-    unitArchetype: {
-      id: 'unit_colossus',
-      name: 'Coloso de Asedio',
-      role: 'siege',
-      traversableDomains: ['ground'],
-      isRanged: false,
-      visualScale: 1.4,
-      baseAttributes: {
-        strength: 28,
-        agility: 8,
-        mass: 34,
-        intelligence: 10,
-      },
-    },
-    structureAttributes: {
-      strength: 18,
-      agility: 5,
-      mass: 64,
-      intelligence: 12,
-    },
-  },
-  {
     id: 'card_resonance_spire',
     functionalRole: 'role_defense_turret',
-    name: 'Torreta Defensiva',
+    name: 'Torre Defensiva',
     category: 'defense',
     cost: 5,
     artworkUrl: '/assets/art/card_resonance_spire.png',
-    description: 'Estructura 1x1. Se activa al terminar su construcción y dispara a enemigos en rango.',
+    description: 'Torre 1x1 de objetivo único (Búnker, Colonia de Esporas o Cañón de Fotones). Ataca tierra y aire.',
     footprintShape: 'single_1x1',
     footprintOffsets: FOOTPRINT_SHAPES.single_1x1,
     buildDurationSec: 3.5,
     initialSpawnCooldownSec: 0,
+    targetDomains: ['ground', 'water', 'air'],
+    singleTargetOnly: true,
     structureAttributes: {
       strength: 19,
       agility: 15,
@@ -1093,41 +1162,13 @@ export const CARDS_CATALOG: CardDefinition[] = [
     },
   },
   {
-    id: 'card_swift_rangers',
-    functionalRole: 'role_vanguard_drop',
-    name: 'Escuadra de Despliegue',
-    category: 'troop',
-    cost: 4,
-    artworkUrl: '/assets/art/card_swift_rangers.png',
-    description: 'Despliega 2 unidades de choque sobre cualquier casilla transitable.',
-    footprintShape: 'single_1x1',
-    footprintOffsets: FOOTPRINT_SHAPES.single_1x1,
-    buildDurationSec: 0,
-    initialSpawnCooldownSec: 0,
-    spawnCount: 2,
-    unitArchetype: {
-      id: 'unit_ranger',
-      name: 'Incursor Veloz',
-      role: 'melee',
-      traversableDomains: ['ground'],
-      isRanged: false,
-      visualScale: 0.95,
-      baseAttributes: {
-        strength: 13,
-        agility: 20,
-        mass: 9,
-        intelligence: 11,
-      },
-    },
-  },
-  {
     id: 'card_spell_solar_barrage',
     functionalRole: 'role_orbital_strike',
-    name: 'Descarga Orbital',
+    name: 'Poder de Daño en Área',
     category: 'spell',
     cost: 4,
     artworkUrl: '/assets/art/card_spell_solar_barrage.png',
-    description: 'Hechizo táctico que inflige daño directo a enemigos y estructuras en un radio de casillas.',
+    description: 'Poder táctico de un solo uso que inflige daño en área (Cañón Yamato, Plaga o Tormenta Psiónica).',
     footprintShape: 'single_1x1',
     footprintOffsets: FOOTPRINT_SHAPES.single_1x1,
     buildDurationSec: 0,
@@ -1135,22 +1176,6 @@ export const CARDS_CATALOG: CardDefinition[] = [
     spellRadiusTiles: 2.5,
     spellPower: 135,
     spellEffect: 'orbital_strike',
-  },
-  {
-    id: 'card_spell_harmony_aegis',
-    functionalRole: 'role_overcharge_shield',
-    name: 'Sobrecarga Táctica',
-    category: 'spell',
-    cost: 4,
-    artworkUrl: '/assets/art/card_spell_harmony_aegis.png',
-    description: 'Restaura salud e incrementa temporalmente la Agilidad y Fuerza de unidades aliadas.',
-    footprintShape: 'single_1x1',
-    footprintOffsets: FOOTPRINT_SHAPES.single_1x1,
-    buildDurationSec: 0,
-    initialSpawnCooldownSec: 0,
-    spellRadiusTiles: 3.0,
-    spellPower: 95,
-    spellEffect: 'overcharge_shield',
   },
 ];
 

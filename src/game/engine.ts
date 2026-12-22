@@ -35,6 +35,7 @@ import {
   RESOURCE_MATERIALS,
   advanceStructureLifecycle,
   canPlaceStructureOnGrid,
+  canTowerTargetUnit,
   checkSkirmishOutcome,
   computeEffectiveAttributes,
   deriveExtractionRate,
@@ -353,10 +354,10 @@ export class ArmoniaSimulationEngine {
 
     const citadelName =
       factionId === 'gonn'
-        ? 'Colmena Suprema'
+        ? 'Colmena Principal'
         : factionId === 'martians'
-        ? 'Centro de Mando'
-        : 'Nexo Astral';
+        ? 'Centro de Mando Principal'
+        : 'Nexo Principal';
 
     this.structures.push({
       id: `citadel_${owner}`,
@@ -366,6 +367,8 @@ export class ArmoniaSimulationEngine {
       name: `${citadelName} (${faction.name})`,
       isCitadel: true,
       isDefenseTower: true,
+      targetDomains: ['ground', 'water', 'air'],
+      singleTargetOnly: true,
       anchorCol,
       anchorRow,
       footprintOffsets: offsets,
@@ -568,6 +571,8 @@ export class ArmoniaSimulationEngine {
       name: card.name,
       isCitadel: false,
       isDefenseTower: card.category === 'defense',
+      targetDomains: card.targetDomains ?? (card.category === 'defense' ? ['ground', 'water', 'air'] : undefined),
+      singleTargetOnly: card.singleTargetOnly ?? card.category === 'defense',
       anchorCol,
       anchorRow,
       footprintOffsets: card.footprintOffsets,
@@ -776,7 +781,6 @@ export class ArmoniaSimulationEngine {
         'card_vanguard_barracks',
         'card_arcane_sanctum',
         'card_resonance_spire',
-        'card_swift_rangers',
         'card_peon_lodge',
       ];
       chosenCardId = pool[Math.floor(Math.random() * pool.length)];
@@ -827,7 +831,8 @@ export class ArmoniaSimulationEngine {
         if (st.attackCooldownSec <= 0) {
           const stats = deriveUnitStats(st.attributes, 'ranged', true, this.tileSize);
           const range = stats.attackRangePx;
-          const target = this.findClosestEnemyUnit(st.owner, st.x, st.y, range);
+          const allowedDomains = st.targetDomains ?? ['ground', 'water', 'air'];
+          const target = this.findClosestEnemyUnit(st.owner, st.x, st.y, range, allowedDomains);
           if (target) {
             st.attackCooldownSec = stats.attackIntervalSec;
             const faction = FACTIONS[st.factionId];
@@ -838,10 +843,11 @@ export class ArmoniaSimulationEngine {
               y: st.y - 8,
               targetX: target.x,
               targetY: target.y,
+              targetUnitId: target.id,
               speed: 145,
               damage: stats.attackDamage,
               color: faction.primaryColor,
-              splashRadius: 10,
+              splashRadius: st.singleTargetOnly !== false ? 0 : 10,
             });
           } else {
             st.attackCooldownSec = 0.25;
@@ -1107,19 +1113,60 @@ export class ArmoniaSimulationEngine {
   private updateProjectiles(dt: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      if (p.targetUnitId) {
+        const tracked = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
+        if (tracked) {
+          p.targetX = tracked.x;
+          p.targetY = tracked.y;
+        }
+      }
+
       const dx = p.targetX - p.x;
       const dy = p.targetY - p.y;
       const dist = Math.hypot(dx, dy);
 
       if (dist <= p.speed * dt + 6) {
-        for (const u of this.units) {
-          if (u.owner !== p.owner && Math.hypot(u.x - p.targetX, u.y - p.targetY) <= p.splashRadius + u.radius) {
-            u.hp -= p.damage;
+        if (p.splashRadius <= 0) {
+          // Strictly single-target damage (used by defense towers)
+          let hitApplied = false;
+          if (p.targetUnitId) {
+            const exactUnit = this.units.find((u) => u.id === p.targetUnitId && u.hp > 0);
+            if (exactUnit) {
+              exactUnit.hp -= p.damage;
+              hitApplied = true;
+            }
           }
-        }
-        for (const st of this.structures) {
-          if (st.owner !== p.owner && Math.hypot(st.x - p.targetX, st.y - p.targetY) <= p.splashRadius + st.radius) {
-            st.hp -= p.damage;
+          if (!hitApplied) {
+            const closestEnemy = this.findClosestEnemyUnit(p.owner, p.targetX, p.targetY, 18);
+            if (closestEnemy) {
+              closestEnemy.hp -= p.damage;
+            } else {
+              const closestStruct = this.findClosestEnemyStructure(p.owner, p.targetX, p.targetY);
+              if (
+                closestStruct &&
+                Math.hypot(closestStruct.x - p.targetX, closestStruct.y - p.targetY) <=
+                  closestStruct.radius + 12
+              ) {
+                closestStruct.hp -= p.damage;
+              }
+            }
+          }
+        } else {
+          for (const u of this.units) {
+            if (
+              u.owner !== p.owner &&
+              Math.hypot(u.x - p.targetX, u.y - p.targetY) <= p.splashRadius + u.radius
+            ) {
+              u.hp -= p.damage;
+            }
+          }
+          for (const st of this.structures) {
+            if (
+              st.owner !== p.owner &&
+              Math.hypot(st.x - p.targetX, st.y - p.targetY) <= p.splashRadius + st.radius
+            ) {
+              st.hp -= p.damage;
+            }
           }
         }
         this.emitBurst(p.targetX, p.targetY, p.color, 5);
@@ -1203,12 +1250,14 @@ export class ArmoniaSimulationEngine {
     owner: 'player' | 'enemy',
     x: number,
     y: number,
-    maxRange: number
+    maxRange: number,
+    allowedDomains?: Array<'ground' | 'water' | 'cliff' | 'air'>
   ): UnitEntity | undefined {
     let best: UnitEntity | undefined;
     let bestDist = maxRange;
     for (const u of this.units) {
       if (u.owner === owner || u.hp <= 0) continue;
+      if (allowedDomains && !canTowerTargetUnit(allowedDomains, u.traversableDomains)) continue;
       const d = Math.hypot(u.x - x, u.y - y);
       if (d <= bestDist) {
         bestDist = d;
@@ -1340,7 +1389,7 @@ export class ArmoniaSimulationEngine {
   }
 
   // ==========================================================================
-  // HIGH-DEFINITION VECTOR DIORAMA & SPRITE RENDERER (HiDPI 2x/3x)
+  // IRONHIDE (KINGDOM RUSH / IRON MARINES) STYLE VECTOR DIORAMA RENDERER
   // ==========================================================================
 
   public render(ctx: CanvasRenderingContext2D): void {
@@ -1353,17 +1402,17 @@ export class ArmoniaSimulationEngine {
       ctx.translate(dx, dy);
     }
 
-    // 1. Clean ocean gradient (fills entire screen regardless of camera pan/zoom)
+    // 1. Vibrant Kingdom Rush / Iron Marines ocean / lava backdrop
     const waterGrad = ctx.createLinearGradient(0, 0, 0, this.height);
     if (this.biomeId === 'map_char_caldera') {
-      waterGrad.addColorStop(0, '#1e2436');
-      waterGrad.addColorStop(1, '#141824');
+      waterGrad.addColorStop(0, '#7c2d12');
+      waterGrad.addColorStop(1, '#431407');
     } else if (this.biomeId === 'map_aiur_sanctuary') {
-      waterGrad.addColorStop(0, '#133b5c');
-      waterGrad.addColorStop(1, '#0d2840');
+      waterGrad.addColorStop(0, '#0284c7');
+      waterGrad.addColorStop(1, '#0369a1');
     } else {
-      waterGrad.addColorStop(0, '#1b6ca8');
-      waterGrad.addColorStop(1, '#124e78');
+      waterGrad.addColorStop(0, '#38bdf8');
+      waterGrad.addColorStop(1, '#0284c7');
     }
     ctx.fillStyle = waterGrad;
     ctx.fillRect(0, 0, this.width, this.height);
@@ -1375,10 +1424,10 @@ export class ArmoniaSimulationEngine {
     ctx.scale(this.cameraZoom, this.cameraZoom);
     ctx.translate(-cx, -cy);
 
-    // 2. Render the 24x32 Diorama Island
+    // 2. Render the 24x32 Kingdom Rush Diorama Island
     this.renderTilemap(ctx, biome);
 
-    // 3. Render HD 1x1 Resource Nodes
+    // 3. Render Chunky Cartoon 1x1 Resource Nodes
     for (const node of this.resourceNodes) {
       this.renderResourceNode(ctx, node);
     }
@@ -1388,65 +1437,80 @@ export class ArmoniaSimulationEngine {
       this.renderCardPlacementOverlay(ctx, this.selectedCardId);
     }
 
-    // 5. Render HD Faction Structures
+    // 5. Render Bespoke StarCraft Structures in Kingdom Rush / Iron Marines Style
     for (const st of this.structures) {
       this.renderStructure(ctx, st);
     }
 
-    // 6. Render HD Character/Vehicle Units
+    // 6. Render Chunky Cartoon StarCraft Units
     for (const u of this.units) {
       this.renderUnit(ctx, u);
     }
 
-    // 7. Render Projectiles & Spells
+    // 7. Render Comic-Outlined Projectiles & Spells
     for (const p of this.projectiles) {
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = p.color;
-      ctx.lineWidth = 2.5;
+      ctx.fillStyle = '#fef08a';
+      ctx.strokeStyle = '#140f0b';
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
     for (const s of this.spellEffects) {
       const alpha = Math.max(0, s.remainingSec / s.maxDurationSec);
-      ctx.strokeStyle =
-        s.type === 'orbital_strike'
-          ? `rgba(251, 146, 60, ${alpha})`
-          : `rgba(56, 189, 248, ${alpha})`;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#140f0b';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = s.type === 'orbital_strike' ? '#facc15' : '#38bdf8';
       ctx.fillStyle =
         s.type === 'orbital_strike'
-          ? `rgba(251, 146, 60, ${alpha * 0.25})`
-          : `rgba(56, 189, 248, ${alpha * 0.25})`;
+          ? 'rgba(249, 115, 22, 0.35)'
+          : 'rgba(56, 189, 248, 0.35)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     }
 
-    // 8. Particles & Floating Badges
+    // 8. Cartoon Particles & Bold Outlined Floating Badges
     for (const p of this.particles) {
       if (!p.active) continue;
       ctx.globalAlpha = Math.max(0, 1 - p.life / p.maxLife);
       ctx.fillStyle = p.color;
+      ctx.strokeStyle = '#140f0b';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * 0.75, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, p.size * 0.85, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
     ctx.globalAlpha = 1;
 
-    ctx.font = '800 12px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     for (const b of this.floatingBadges) {
       if (!b.active) continue;
       ctx.globalAlpha = Math.max(0, 1 - b.life / b.maxLife);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-      ctx.fillText(b.text, b.x + 1, b.y + 1);
+      ctx.strokeStyle = '#140f0b';
+      ctx.lineWidth = 4;
+      ctx.strokeText(b.text, b.x, b.y);
       ctx.fillStyle = b.color;
       ctx.fillText(b.text, b.x, b.y);
     }
@@ -1461,7 +1525,9 @@ export class ArmoniaSimulationEngine {
   ): void {
     const ts = this.tileSize;
     const isPlacing = Boolean(this.selectedCardId);
+    const inkColor = '#140f0b';
 
+    // Pass 1: Thick Cartoon Island Cliff Drop & Foam Shoreline (Kingdom Rush style)
     for (let row = 0; row < GRID_ROWS; row++) {
       for (let col = 0; col < GRID_COLS; col++) {
         const cell = this.grid[row]?.[col];
@@ -1472,14 +1538,26 @@ export class ArmoniaSimulationEngine {
 
         const southCell = this.grid[row + 1]?.[col];
         if (!southCell || southCell.terrain === 'void_water') {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-          ctx.fillRect(x, y + ts, ts + 0.6, Math.max(7, ts * 0.52));
-          ctx.fillStyle = '#7c5841';
-          ctx.fillRect(x, y + ts, ts + 0.6, Math.max(4.5, ts * 0.34));
+          const cliffH = Math.max(8, ts * 0.56);
+          // White cartoon sea foam ring
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+          ctx.fillRect(x - 1, y + ts, ts + 2, cliffH + 3.5);
+          // Warm earthy cliff wall with dark ink bottom
+          ctx.fillStyle = '#92400e';
+          ctx.fillRect(x, y + ts, ts + 0.8, cliffH);
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(x, y + ts + cliffH * 0.55, ts + 0.8, cliffH * 0.45);
+          ctx.strokeStyle = inkColor;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x, y + ts + cliffH);
+          ctx.lineTo(x + ts + 0.8, y + ts + cliffH);
+          ctx.stroke();
         }
       }
     }
 
+    // Pass 2: Vibrant Cel-Shaded Terrain Tiles + Subtle Grass/Pebble Tuft Details
     for (let row = 0; row < GRID_ROWS; row++) {
       for (let col = 0; col < GRID_COLS; col++) {
         const cell = this.grid[row]?.[col];
@@ -1490,22 +1568,73 @@ export class ArmoniaSimulationEngine {
 
         if (cell.terrain === 'cliff_rock') {
           ctx.fillStyle = biome.cliffColor;
-          ctx.fillRect(x, y, ts + 0.6, ts + 0.6);
-          // Sculpted 3D rock top & shadow bevel
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-          ctx.fillRect(x + 1.5, y + 1.5, ts - 3, Math.max(2.5, ts * 0.22));
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-          ctx.fillRect(x + 1.5, y + ts - Math.max(2.5, ts * 0.22), ts - 3, Math.max(2.5, ts * 0.22));
+          ctx.fillRect(x, y, ts + 0.7, ts + 0.7);
+          // Chunky cartoon rock plateau with ink outline
+          ctx.fillStyle = '#a8a29e';
+          ctx.strokeStyle = inkColor;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(x + 1.5, y + 1.5, ts - 3, ts - 3, 4);
+          ctx.fill();
+          ctx.stroke();
+          // Rock highlight
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.fillRect(x + 3, y + 3, ts - 6, Math.max(2.5, ts * 0.2));
         } else if (cell.terrain === 'mineral_ground') {
-          ctx.fillStyle = biome.mineralGroundColor;
-          ctx.fillRect(x, y, ts + 0.6, ts + 0.6);
+          // Sandy dirt patch around mineral veins (Kingdom Rush road/quarry look)
+          ctx.fillStyle = (col + row) % 2 === 0 ? '#eab308' : '#ca8a04';
+          ctx.fillRect(x, y, ts + 0.7, ts + 0.7);
+          if ((col * 7 + row * 13) % 5 === 0) {
+            ctx.fillStyle = 'rgba(254, 240, 138, 0.45)';
+            ctx.beginPath();
+            ctx.arc(x + ts * 0.5, y + ts * 0.5, ts * 0.16, 0, Math.PI * 2);
+            ctx.fill();
+          }
         } else {
           ctx.fillStyle = (col + row) % 2 === 0 ? biome.groundColor : biome.groundAccentColor;
-          ctx.fillRect(x, y, ts + 0.6, ts + 0.6);
+          ctx.fillRect(x, y, ts + 0.7, ts + 0.7);
+
+          // Hand-drawn grass blade tufts on occasional tiles
+          if ((col * 11 + row * 17) % 7 === 0) {
+            ctx.strokeStyle = 'rgba(20, 83, 45, 0.45)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(x + ts * 0.4, y + ts * 0.65);
+            ctx.lineTo(x + ts * 0.3, y + ts * 0.42);
+            ctx.moveTo(x + ts * 0.55, y + ts * 0.65);
+            ctx.lineTo(x + ts * 0.68, y + ts * 0.42);
+            ctx.stroke();
+          }
+        }
+
+        // Bold ink border along island coastline edges
+        const northWater = !this.grid[row - 1]?.[col] || this.grid[row - 1]?.[col]?.terrain === 'void_water';
+        const westWater = !this.grid[row]?.[col - 1] || this.grid[row]?.[col - 1]?.terrain === 'void_water';
+        const eastWater = !this.grid[row]?.[col + 1] || this.grid[row]?.[col + 1]?.terrain === 'void_water';
+
+        ctx.strokeStyle = inkColor;
+        ctx.lineWidth = 2.2;
+        if (northWater) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + ts, y);
+          ctx.stroke();
+        }
+        if (westWater) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + ts);
+          ctx.stroke();
+        }
+        if (eastWater) {
+          ctx.beginPath();
+          ctx.moveTo(x + ts, y);
+          ctx.lineTo(x + ts, y + ts);
+          ctx.stroke();
         }
 
         if (isPlacing && cell.buildable) {
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
           ctx.lineWidth = 1;
           ctx.strokeRect(x + 0.5, y + 0.5, ts - 1, ts - 1);
         }
@@ -1525,8 +1654,14 @@ export class ArmoniaSimulationEngine {
     if (rawCard.category === 'spell') {
       const center = this.tileToWorldCenter(tile.col, tile.row);
       const radiusPx = (rawCard.spellRadiusTiles ?? 2.5) * this.tileSize;
-      ctx.strokeStyle = isValid ? '#38bdf8' : '#fb7185';
-      ctx.fillStyle = isValid ? 'rgba(56, 189, 248, 0.24)' : 'rgba(251, 113, 133, 0.24)';
+      ctx.strokeStyle = '#140f0b';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = isValid ? '#fde047' : '#fb7185';
+      ctx.fillStyle = isValid ? 'rgba(250, 204, 21, 0.28)' : 'rgba(251, 113, 133, 0.28)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
@@ -1543,177 +1678,167 @@ export class ArmoniaSimulationEngine {
       const x = this.gridOriginX + t.col * this.tileSize;
       const y = this.gridOriginY + t.row * this.tileSize;
 
-      ctx.fillStyle = isValid ? 'rgba(74, 222, 128, 0.45)' : 'rgba(251, 113, 133, 0.48)';
-      ctx.strokeStyle = isValid ? '#ffffff' : '#fecdd3';
-      ctx.lineWidth = 2;
+      ctx.fillStyle = isValid ? 'rgba(74, 222, 128, 0.55)' : 'rgba(251, 113, 133, 0.55)';
+      ctx.strokeStyle = '#140f0b';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.roundRect(x + 1.5, y + 1.5, this.tileSize - 3, this.tileSize - 3, 4);
+      ctx.roundRect(x + 1.5, y + 1.5, this.tileSize - 3, this.tileSize - 3, 5);
       ctx.fill();
       ctx.stroke();
     }
   }
 
   /**
-   * High-definition multi-layered vector sprite rendering for 1x1 Resource Nodes.
+   * Kingdom Rush style chunky hand-painted 1x1 Resource Nodes with thick dark ink outlines.
    */
   private renderResourceNode(ctx: CanvasRenderingContext2D, node: ResourceNodeEntity): void {
-    const r = Math.max(8.5, this.tileSize * 0.56);
+    const r = Math.max(9, this.tileSize * 0.58);
+    const ink = '#140f0b';
     ctx.save();
     ctx.translate(node.x, node.y);
 
-    // Crisp ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+    // Cartoon ground shadow
+    ctx.fillStyle = 'rgba(20, 15, 11, 0.35)';
     ctx.beginPath();
-    ctx.ellipse(0, r * 0.52, r * 0.82, r * 0.38, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, r * 0.55, r * 0.88, r * 0.4, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (node.spriteVariant === 'sprite_bio_tree') {
-      // Trunk with bark shading
-      ctx.fillStyle = '#5c2d0c';
+      // Chunky Kingdom Rush tree trunk
+      ctx.fillStyle = '#78350f';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.roundRect(-r * 0.22, 0, r * 0.44, r * 0.58, 2);
+      ctx.roundRect(-r * 0.26, -r * 0.05, r * 0.52, r * 0.65, 3);
       ctx.fill();
+      ctx.stroke();
 
-      // 3-tier lush canopy with dark outline & bright rim highlight
-      ctx.strokeStyle = '#14532d';
-      ctx.lineWidth = 1.5;
-
-      // Bottom foliage crown
+      // Puffy 3-lobe cartoon foliage with thick ink outline
       ctx.fillStyle = '#16a34a';
       ctx.beginPath();
-      ctx.arc(0, -r * 0.1, r * 0.78, 0, Math.PI * 2);
+      ctx.arc(-r * 0.38, -r * 0.12, r * 0.52, 0, Math.PI * 2);
+      ctx.arc(r * 0.38, -r * 0.12, r * 0.52, 0, Math.PI * 2);
+      ctx.arc(0, -r * 0.48, r * 0.62, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Mid foliage crown
-      ctx.fillStyle = '#22c55e';
+      // Bright cel-shaded crown highlight
+      ctx.fillStyle = '#4ade80';
       ctx.beginPath();
-      ctx.arc(-r * 0.12, -r * 0.34, r * 0.62, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Top sunlight crown
-      ctx.fillStyle = '#86efac';
-      ctx.beginPath();
-      ctx.arc(-r * 0.22, -r * 0.48, r * 0.34, 0, Math.PI * 2);
+      ctx.arc(-r * 0.12, -r * 0.56, r * 0.38, 0, Math.PI * 2);
       ctx.fill();
     } else if (node.spriteVariant === 'sprite_psionic_crystal') {
-      // Multi-shard faceted Khaydarin crystal cluster
-      ctx.strokeStyle = '#0284c7';
-      ctx.lineWidth = 1.4;
+      // Chunky StarCraft mineral / Khaydarin crystal cluster with dark ink borders
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = 'round';
 
-      // Left shard
-      ctx.fillStyle = '#0ea5e9';
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.65, r * 0.2);
-      ctx.lineTo(-r * 0.55, -r * 0.55);
-      ctx.lineTo(-r * 0.15, -r * 0.25);
-      ctx.lineTo(-r * 0.2, r * 0.35);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Right shard
       ctx.fillStyle = '#0284c7';
       ctx.beginPath();
-      ctx.moveTo(r * 0.2, r * 0.35);
-      ctx.lineTo(r * 0.25, -r * 0.35);
-      ctx.lineTo(r * 0.68, -r * 0.45);
-      ctx.lineTo(r * 0.58, r * 0.25);
+      ctx.moveTo(-r * 0.72, r * 0.32);
+      ctx.lineTo(-r * 0.58, -r * 0.52);
+      ctx.lineTo(-r * 0.1, -r * 0.2);
+      ctx.lineTo(-r * 0.18, r * 0.42);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Central tall prism
+      ctx.fillStyle = '#0ea5e9';
+      ctx.beginPath();
+      ctx.moveTo(r * 0.18, r * 0.42);
+      ctx.lineTo(r * 0.22, -r * 0.42);
+      ctx.lineTo(r * 0.74, -r * 0.48);
+      ctx.lineTo(r * 0.64, r * 0.32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Central tall crystal shard
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.moveTo(0, -r * 0.98);
-      ctx.lineTo(r * 0.44, -r * 0.15);
-      ctx.lineTo(0, r * 0.55);
-      ctx.lineTo(-r * 0.44, -r * 0.15);
+      ctx.moveTo(0, -r * 1.02);
+      ctx.lineTo(r * 0.46, -r * 0.15);
+      ctx.lineTo(0, r * 0.56);
+      ctx.lineTo(-r * 0.46, -r * 0.15);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Specular inner facet highlight
       ctx.fillStyle = '#e0f2fe';
       ctx.beginPath();
-      ctx.moveTo(0, -r * 0.92);
-      ctx.lineTo(r * 0.18, -r * 0.18);
-      ctx.lineTo(0, r * 0.2);
-      ctx.lineTo(-r * 0.18, -r * 0.18);
+      ctx.moveTo(0, -r * 0.85);
+      ctx.lineTo(r * 0.18, -r * 0.15);
+      ctx.lineTo(0, r * 0.22);
+      ctx.lineTo(-r * 0.18, -r * 0.15);
       ctx.closePath();
       ctx.fill();
     } else if (node.spriteVariant === 'sprite_ferric_ore') {
-      // Sculpted angular ore boulder with glowing gold veins
-      ctx.fillStyle = '#475569';
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1.6;
+      // Chunky boulder with bright gold nuggets (Kingdom Rush gold mine vibe)
+      ctx.fillStyle = '#57534e';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(-r * 0.75, r * 0.25);
-      ctx.lineTo(-r * 0.55, -r * 0.55);
-      ctx.lineTo(r * 0.15, -r * 0.72);
-      ctx.lineTo(r * 0.75, -r * 0.2);
-      ctx.lineTo(r * 0.58, r * 0.45);
+      ctx.moveTo(-r * 0.78, r * 0.3);
+      ctx.lineTo(-r * 0.56, -r * 0.58);
+      ctx.lineTo(r * 0.2, -r * 0.72);
+      ctx.lineTo(r * 0.78, -r * 0.18);
+      ctx.lineTo(r * 0.62, r * 0.48);
       ctx.lineTo(-r * 0.2, r * 0.52);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Upper rock plane
-      ctx.fillStyle = '#64748b';
+      // Gold ore nuggets
+      ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.moveTo(-r * 0.48, -r * 0.48);
-      ctx.lineTo(r * 0.12, -r * 0.65);
-      ctx.lineTo(r * 0.52, -r * 0.15);
-      ctx.lineTo(-r * 0.1, r * 0.05);
-      ctx.closePath();
+      ctx.arc(-r * 0.22, -r * 0.16, r * 0.24, 0, Math.PI * 2);
+      ctx.arc(r * 0.26, r * 0.14, r * 0.22, 0, Math.PI * 2);
       ctx.fill();
-
-      // Golden metallic seams
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.arc(-r * 0.2, -r * 0.15, r * 0.2, 0, Math.PI * 2);
-      ctx.arc(r * 0.25, r * 0.12, r * 0.18, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.stroke();
     } else {
-      // Bioluminescent spore geyser
-      ctx.fillStyle = '#581c87';
-      ctx.strokeStyle = '#3b0764';
-      ctx.lineWidth = 1.5;
+      // Cartoon Vespene / Spore Geyser crater
+      ctx.fillStyle = '#6b21a8';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.75, 0, Math.PI * 2);
+      ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#c084fc';
-      ctx.beginPath();
-      ctx.arc(-r * 0.15, -r * 0.15, r * 0.35, 0, Math.PI * 2);
-      ctx.fill();
       ctx.fillStyle = '#a3e635';
       ctx.beginPath();
-      ctx.arc(r * 0.22, r * 0.15, r * 0.2, 0, Math.PI * 2);
+      ctx.arc(0, -r * 0.08, r * 0.42, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
 
     ctx.restore();
   }
 
   /**
-   * High-definition vector structure sprites tailored by faction and functional role.
+   * Bespoke Kingdom Rush / Iron Marines style StarCraft Structures!
+   * Draws each race's iconic buildings with thick ink outlines (#140f0b) and chunky cel-shading.
    */
   private renderStructure(ctx: CanvasRenderingContext2D, st: StructureEntity): void {
     const faction = FACTIONS[st.factionId];
     const isPlayer = st.owner === 'player';
+    const ink = '#140f0b';
 
-    // Occupied polyomino tiles base platform
+    // 1. Occupied polyomino tiles foundation (Creep for Gonn, Steel pad for Martians, Gold matrix for Qentauri)
     for (const t of getFootprintTiles(st.anchorCol, st.anchorRow, st.footprintOffsets)) {
       const tx = this.gridOriginX + t.col * this.tileSize;
       const ty = this.gridOriginY + t.row * this.tileSize;
-      ctx.fillStyle = isPlayer ? 'rgba(14, 165, 233, 0.24)' : 'rgba(244, 63, 94, 0.24)';
-      ctx.strokeStyle = isPlayer ? 'rgba(56, 189, 248, 0.55)' : 'rgba(251, 113, 133, 0.55)';
-      ctx.lineWidth = 1.2;
+      ctx.fillStyle =
+        st.factionId === 'gonn'
+          ? 'rgba(107, 33, 168, 0.55)'
+          : st.factionId === 'martians'
+          ? 'rgba(71, 85, 105, 0.65)'
+          : 'rgba(217, 119, 6, 0.5)';
+      ctx.strokeStyle = isPlayer ? faction.primaryColor : '#fb7185';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(tx + 1.5, ty + 1.5, this.tileSize - 3, this.tileSize - 3, 4);
+      ctx.roundRect(tx + 1, ty + 1, this.tileSize - 2, this.tileSize - 2, 5);
       ctx.fill();
       ctx.stroke();
     }
@@ -1726,200 +1851,359 @@ export class ArmoniaSimulationEngine {
       st.buildDurationSec > 0 ? Math.min(1, st.buildProgressSec / st.buildDurationSec) : 1;
 
     if (isConstructing) {
-      ctx.globalAlpha = 0.55 + buildRatio * 0.4;
+      ctx.globalAlpha = 0.65 + buildRatio * 0.35;
     }
 
-    const r = st.radius * (isConstructing ? 0.78 + buildRatio * 0.22 : 1);
-    const primaryAccent = isPlayer ? faction.primaryColor : '#fb7185';
-    const secondaryFill = isPlayer ? '#1e293b' : '#3b1520';
+    const r = st.radius * (isConstructing ? 0.8 + buildRatio * 0.2 : 1);
+    const teamAccent = isPlayer ? faction.primaryColor : '#fb7185';
 
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    // Chunky dark ink drop shadow
+    ctx.fillStyle = 'rgba(20, 15, 11, 0.42)';
     ctx.beginPath();
-    ctx.ellipse(0, r * 0.22, r * 1.02, r * 0.88, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, r * 0.28, r * 1.08, r * 0.86, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (st.factionId === 'gonn') {
-      // Bio-organic Gonn Hive with chitin ribs & glowing mutagenic sacs
-      ctx.fillStyle = isPlayer ? '#2e1065' : '#4c0519';
-      ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      for (let i = 0; i < 12; i++) {
-        const a = (Math.PI * 2 * i) / 12;
-        const rad = r * (i % 2 === 0 ? 1.04 : 0.82);
-        const px = Math.cos(a) * rad;
-        const py = Math.sin(a) * rad;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
 
-      // Organic carapace ridges
-      ctx.strokeStyle = primaryAccent;
-      ctx.lineWidth = 1.8;
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI * 2 * i) / 6;
+    const role = st.functionalRole;
+
+    if (st.factionId === 'martians') {
+      // ======================================================================
+      // MARTIANS (TERRAN — IRON MARINES STYLE)
+      // ======================================================================
+      if (st.isCitadel || role === 'role_harvester_camp') {
+        // Centro de Mando (Command Center): Octagonal steel base + blue dome + radar
+        ctx.fillStyle = '#64748b';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * r * 0.3, Math.sin(a) * r * 0.3);
-        ctx.lineTo(Math.cos(a) * r * 0.88, Math.sin(a) * r * 0.88);
+        ctx.roundRect(-r * 0.95, -r * 0.72, r * 1.9, r * 1.44, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Blue armored roof dome
+        ctx.fillStyle = isPlayer ? '#2563eb' : '#be123c';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.08, r * 0.68, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Golden VCE hangar bay & radar crown
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.38, r * 0.18, r * 0.76, r * 0.42, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.arc(-r * 0.18, -r * 0.24, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (role === 'role_melee_spawner') {
+        // Barracones (Barracks): Chunky blue steel fortress with yellow hazard stripes
+        ctx.fillStyle = isPlayer ? '#1d4ed8' : '#9f1239';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.92, -r * 0.78, r * 1.84, r * 1.56, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Roof armor plate
+        ctx.fillStyle = isPlayer ? '#60a5fa' : '#fda4af';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.76, -r * 0.62, r * 1.52, r * 0.52, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Yellow hazard bar & blast door
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.55, -r * 0.02, r * 1.1, r * 0.28, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.38, r * 0.26, r * 0.76, r * 0.5, 4);
+        ctx.fill();
+        ctx.stroke();
+      } else if (role === 'role_ranged_spawner') {
+        // Fábrica (Factory): Industrial yellow/steel mech bay + twin smokestacks
+        ctx.fillStyle = '#f59e0b';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.95, -r * 0.68, r * 1.9, r * 1.36, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Twin smokestacks with orange glow
+        for (const sx of [-r * 0.56, r * 0.56]) {
+          ctx.fillStyle = '#475569';
+          ctx.beginPath();
+          ctx.arc(sx, -r * 0.42, r * 0.32, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#fb923c';
+          ctx.beginPath();
+          ctx.arc(sx, -r * 0.42, r * 0.16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Central mech bay roof
+        ctx.fillStyle = isPlayer ? '#2563eb' : '#be123c';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.48, -r * 0.22, r * 0.96, r * 0.78, 5);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Búnker (Defense Turret): Rounded steel pillbox + twin rotating cannon
+        ctx.fillStyle = '#64748b';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#38bdf8' : '#fb7185';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Twin turret barrels
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.28, -r * 0.95, r * 0.2, r * 0.65, 3);
+        ctx.roundRect(r * 0.08, -r * 0.95, r * 0.2, r * 0.65, 3);
+        ctx.fill();
         ctx.stroke();
       }
-    } else if (st.factionId === 'martians') {
-      // Terran-Martian octagonal armored steel bunker with corner bolts
-      ctx.fillStyle = secondaryFill;
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const a = (Math.PI * 2 * i) / 8 + Math.PI / 8;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Inner armor plate
-      ctx.strokeStyle = primaryAccent;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // 4 structural armor struts
-      for (let i = 0; i < 4; i++) {
-        const a = (Math.PI / 2) * i + Math.PI / 4;
-        ctx.fillStyle = '#94a3b8';
+    } else if (st.factionId === 'gonn') {
+      // ======================================================================
+      // GONN (ZERG — KINGDOM RUSH MONSTER HIVE STYLE)
+      // ======================================================================
+      if (st.isCitadel || role === 'role_harvester_camp') {
+        // Hatchery / Colmena: Fleshy purple dome + bone spikes + glowing green sacs
+        ctx.fillStyle = isPlayer ? '#7e22ce' : '#9f1239';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72, 2.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 4 Bone tusks
+        for (const a of [0.6, 2.5, 3.7, 5.6]) {
+          ctx.fillStyle = '#fef9c3';
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a - 0.25) * r * 0.7, Math.sin(a - 0.25) * r * 0.7);
+          ctx.lineTo(Math.cos(a) * r * 1.18, Math.sin(a) * r * 1.18);
+          ctx.lineTo(Math.cos(a + 0.25) * r * 0.7, Math.sin(a + 0.25) * r * 0.7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Glowing mutagenic sacs
+        ctx.fillStyle = '#a3e635';
+        ctx.beginPath();
+        ctx.arc(-r * 0.28, -r * 0.15, r * 0.28, 0, Math.PI * 2);
+        ctx.arc(r * 0.28, -r * 0.15, r * 0.28, 0, Math.PI * 2);
+        ctx.arc(0, r * 0.24, r * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (role === 'role_melee_spawner') {
+        // Estanque de generación (Spawning Pool): Chitin crater rim + bubbling acid green pool
+        ctx.fillStyle = '#6b21a8';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.98, r * 0.82, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Bright acid pool
+        ctx.fillStyle = '#84cc16';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.72, r * 0.56, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Acid bubbles
+        ctx.fillStyle = '#ecfccb';
+        ctx.beginPath();
+        ctx.arc(-r * 0.25, -r * 0.1, r * 0.18, 0, Math.PI * 2);
+        ctx.arc(r * 0.22, r * 0.12, r * 0.14, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (role === 'role_ranged_spawner') {
+        // Cubil de hidraliscos (Hydralisk Den): Ribbed chitin arch + glowing eyes in cave
+        ctx.fillStyle = isPlayer ? '#9333ea' : '#be123c';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, r * 0.08, r * 0.88, Math.PI, 0, false);
+        ctx.lineTo(r * 0.88, r * 0.72);
+        ctx.lineTo(-r * 0.88, r * 0.72);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Spine ridges
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.22, -r * 0.72);
+        ctx.lineTo(0, -r * 1.15);
+        ctx.lineTo(r * 0.22, -r * 0.72);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Dark den mouth with glowing green eyes
+        ctx.fillStyle = ink;
+        ctx.beginPath();
+        ctx.arc(0, r * 0.45, r * 0.44, Math.PI, 0, false);
+        ctx.fill();
+        ctx.fillStyle = '#a3e635';
+        ctx.beginPath();
+        ctx.arc(-r * 0.16, r * 0.28, 3.2, 0, Math.PI * 2);
+        ctx.arc(r * 0.16, r * 0.28, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Colonia de Esporas (Defense Turret): Organic stalk + acid bio-cannon bulb
+        ctx.fillStyle = '#7e22ce';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#a3e635';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.12, r * 0.46, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(-r * 0.12, -r * 0.22, r * 0.14, 0, Math.PI * 2);
         ctx.fill();
       }
     } else {
-      // Qentauri golden-crystal star matrix
-      ctx.fillStyle = isPlayer ? '#0f172a' : '#3b1520';
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const a = (Math.PI * 2 * i) / 8;
-        const rad = i % 2 === 0 ? r * 1.08 : r * 0.65;
-        const px = Math.cos(a) * rad;
-        const py = Math.sin(a) * rad;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Center 3D Architectural Core / Structure Artwork Medallion (never a character face on a building)
-    if (!st.isCitadel) {
-      let structArtUrl = '/assets/art/card_vanguard_barracks.png';
-      if (st.role === 'defense_tower') {
-        structArtUrl = '/assets/art/card_resonance_spire.png';
-      } else if (st.unitArchetype?.role === 'harvester') {
-        structArtUrl = '/assets/art/card_peon_lodge.png';
-      } else if (st.unitArchetype?.role === 'siege') {
-        structArtUrl = '/assets/art/card_colossus_foundry.png';
-      } else if (st.unitArchetype?.id.includes('caster')) {
-        structArtUrl = '/assets/art/card_arcane_sanctum.png';
-      } else if (st.unitArchetype?.role === 'ranged') {
-        structArtUrl = '/assets/art/card_swift_rangers.png';
-      }
-
-      const portraitRadius = r * 0.68;
-      const structImg = this.artImages.get(structArtUrl);
-
-      if (structImg && structImg.complete && structImg.naturalWidth > 0) {
-        ctx.save();
+      // ======================================================================
+      // QENTAURI (PROTOSS — GOLDEN ARCANE TOWER STYLE)
+      // ======================================================================
+      if (st.isCitadel || role === 'role_harvester_camp') {
+        // Nexo (Nexus): 4-point golden pyramid with glowing cyan Khaydarin crystal core
+        ctx.fillStyle = '#f59e0b';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(0, 0, portraitRadius, 0, Math.PI * 2);
+        ctx.moveTo(0, -r * 1.08);
+        ctx.lineTo(r * 1.08, 0);
+        ctx.lineTo(0, r * 1.08);
+        ctx.lineTo(-r * 1.08, 0);
         ctx.closePath();
-        ctx.clip();
-        ctx.drawImage(
-          structImg,
-          -portraitRadius,
-          -portraitRadius,
-          portraitRadius * 2,
-          portraitRadius * 2
-        );
-        ctx.restore();
-      }
+        ctx.fill();
+        ctx.stroke();
 
-      // 3D beveled architectural roof ring
-      const roofGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, portraitRadius);
-      roofGrad.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
-      roofGrad.addColorStop(0.7, 'rgba(0, 0, 0, 0)');
-      roofGrad.addColorStop(1, 'rgba(0, 0, 0, 0.45)');
-      ctx.fillStyle = roofGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, portraitRadius, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
 
-      ctx.strokeStyle = primaryAccent;
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.arc(0, 0, portraitRadius, 0, Math.PI * 2);
-      ctx.stroke();
-    } else {
-      // 3D-shaded Main Citadel Sanctum / Command Nexus / Hive Core
-      const domeRadius = r * 0.68;
-      const domeGrad = ctx.createRadialGradient(
-        -domeRadius * 0.35,
-        -domeRadius * 0.35,
-        domeRadius * 0.08,
-        0,
-        0,
-        domeRadius
-      );
-      if (st.factionId === 'gonn') {
-        domeGrad.addColorStop(0, '#d8b4fe');
-        domeGrad.addColorStop(0.45, '#7e22ce');
-        domeGrad.addColorStop(1, '#2e1065');
-      } else if (st.factionId === 'martians') {
-        domeGrad.addColorStop(0, '#93c5fd');
-        domeGrad.addColorStop(0.45, '#1d4ed8');
-        domeGrad.addColorStop(1, '#0f172a');
+        // Cyan prism
+        ctx.fillStyle = isPlayer ? '#22d3ee' : '#fb7185';
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.48);
+        ctx.lineTo(r * 0.48, 0);
+        ctx.lineTo(0, r * 0.48);
+        ctx.lineTo(-r * 0.48, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (role === 'role_melee_spawner') {
+        // Acceso (Gateway): Swirling cyan warp portal framed by twin golden crescent arches
+        ctx.fillStyle = '#0891b2';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#a5f3fc';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Twin golden arches
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.72, 0.4, Math.PI - 0.4);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.72, Math.PI + 0.4, Math.PI * 2 - 0.4);
+        ctx.stroke();
+      } else if (role === 'role_ranged_spawner') {
+        // Núcleo cibernético (Cybernetics Core): Golden base + levitating plasma sphere
+        ctx.fillStyle = '#d97706';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.88, -r * 0.68, r * 1.76, r * 1.36, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#22d3ee';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ecfeff';
+        ctx.beginPath();
+        ctx.arc(-r * 0.15, -r * 0.15, r * 0.2, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        domeGrad.addColorStop(0, '#fde68a');
-        domeGrad.addColorStop(0.5, '#d97706');
-        domeGrad.addColorStop(1, '#451a03');
+        // Cañón de Fotones (Photon Cannon): Golden base + 3 prongs + floating antimatter orb
+        ctx.fillStyle = '#fbbf24';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#22d3ee' : '#fb7185';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.14, r * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(-r * 0.12, -r * 0.24, r * 0.15, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.fillStyle = domeGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, domeRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = primaryAccent;
-      ctx.lineWidth = 2.6;
-      ctx.stroke();
-
-      // Glowing 3D energy core at the apex of the Citadel
-      const coreR = r * 0.32;
-      const coreGrad = ctx.createRadialGradient(-coreR * 0.25, -coreR * 0.25, 1, 0, 0, coreR);
-      coreGrad.addColorStop(0, '#ffffff');
-      coreGrad.addColorStop(0.5, primaryAccent);
-      coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0.4)');
-      ctx.fillStyle = coreGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, coreR, 0, Math.PI * 2);
-      ctx.fill();
     }
 
     ctx.globalAlpha = 1;
 
-    // Clean rounded progress / HP bars
-    const barW = Math.max(30, r * 1.8);
+    // Kingdom Rush style chunky progress & HP bars with thick dark ink border
+    const barW = Math.max(32, r * 1.85);
     if (isConstructing) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      // Construction scaffolding bar
+      ctx.fillStyle = ink;
       ctx.beginPath();
-      ctx.roundRect(-barW / 2, r + 4, barW, 6, 3);
+      ctx.roundRect(-barW / 2 - 1, r + 3, barW + 2, 8, 4);
       ctx.fill();
       ctx.fillStyle = '#fbbf24';
       ctx.beginPath();
@@ -1931,25 +2215,25 @@ export class ArmoniaSimulationEngine {
         : Math.max(0.5, st.initialSpawnCooldownSec);
       const prodRatio = Math.min(1, st.spawnTimerSec / targetCooldown);
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+      ctx.fillStyle = ink;
       ctx.beginPath();
-      ctx.roundRect(-barW / 2, r + 4, barW, 5, 2.5);
+      ctx.roundRect(-barW / 2 - 1, r + 3, barW + 2, 7, 3.5);
       ctx.fill();
-      ctx.fillStyle = st.hasCompletedInitialCooldown ? primaryAccent : '#c084fc';
+      ctx.fillStyle = st.hasCompletedInitialCooldown ? teamAccent : '#c084fc';
       ctx.beginPath();
-      ctx.roundRect(-barW / 2 + 1, r + 5, Math.max(3, (barW - 2) * prodRatio), 3, 1.5);
+      ctx.roundRect(-barW / 2 + 1, r + 4.5, Math.max(3, (barW - 2) * prodRatio), 4, 2);
       ctx.fill();
     }
 
     if (st.hp < st.maxHp || st.isCitadel) {
       const hpRatio = Math.max(0, st.hp / st.maxHp);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fillStyle = ink;
       ctx.beginPath();
-      ctx.roundRect(-barW / 2, -r - 10, barW, 6, 3);
+      ctx.roundRect(-barW / 2 - 1, -r - 12, barW + 2, 8, 4);
       ctx.fill();
       ctx.fillStyle = isPlayer ? '#4ade80' : '#fb7185';
       ctx.beginPath();
-      ctx.roundRect(-barW / 2 + 1, -r - 9, Math.max(4, (barW - 2) * hpRatio), 4, 2);
+      ctx.roundRect(-barW / 2 + 1, -r - 10, Math.max(4, (barW - 2) * hpRatio), 4, 2);
       ctx.fill();
     }
 
@@ -1957,17 +2241,17 @@ export class ArmoniaSimulationEngine {
   }
 
   /**
-   * 3D-shaded character/vehicle unit renderer tailored to faction and combat role.
+   * Kingdom Rush / Iron Marines style chunky cartoon StarCraft Units!
+   * Distinct silhouettes for VCE/Zángano/Sonda, Marine/Zergling/Zealot, and Goliat/Hidralisco/Dragón.
    */
   private renderUnit(ctx: CanvasRenderingContext2D, u: UnitEntity): void {
-    const faction = FACTIONS[u.factionId];
     const isPlayer = u.owner === 'player';
-    const primary = isPlayer ? faction.primaryColor : '#fb7185';
+    const ink = '#140f0b';
 
     ctx.save();
     ctx.translate(u.x, u.y);
 
-    const bob = Math.sin(u.animPhase) * 1.4;
+    const bob = Math.sin(u.animPhase) * 1.8;
     const heading =
       Math.abs(u.vx) + Math.abs(u.vy) > 0.5
         ? Math.atan2(u.vy, u.vx)
@@ -1977,112 +2261,239 @@ export class ArmoniaSimulationEngine {
 
     const r = u.radius;
 
-    // Soft volumetric ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+    // Cartoon dark ground shadow
+    ctx.fillStyle = 'rgba(20, 15, 11, 0.42)';
     ctx.beginPath();
-    ctx.ellipse(0, r * 0.78, r * 0.95, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, r * 0.78, r * 1.0, r * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rotate unit chassis & weapons along movement/attack heading
     ctx.save();
     ctx.translate(0, bob);
     ctx.rotate(heading);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
 
-    // 1. Role-specific weapons, treads, or harvesting claws
     if (u.role === 'harvester') {
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2.2;
+      // ======================================================================
+      // HARVESTERS: VCE (SCV), Zángano (Drone), Sonda (Probe)
+      // ======================================================================
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.4;
+
+      // Harvesting clamps / plasma cutter in front
+      ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.moveTo(r * 0.45, -r * 0.48);
-      ctx.lineTo(r * 1.25, -r * 0.22);
-      ctx.moveTo(r * 0.45, r * 0.48);
-      ctx.lineTo(r * 1.25, r * 0.22);
+      ctx.moveTo(r * 0.4, -r * 0.55);
+      ctx.lineTo(r * 1.25, -r * 0.25);
+      ctx.lineTo(r * 0.5, -r * 0.15);
+      ctx.closePath();
+      ctx.moveTo(r * 0.4, r * 0.55);
+      ctx.lineTo(r * 1.25, r * 0.25);
+      ctx.lineTo(r * 0.5, r * 0.15);
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
 
+      // Carried mineral crystal chunk on back
       if (u.carryingAmount > 0) {
-        const cargoGrad = ctx.createRadialGradient(-r * 0.9, -r * 0.1, 1, -r * 0.85, 0, r * 0.48);
-        cargoGrad.addColorStop(0, '#ffffff');
-        cargoGrad.addColorStop(0.5, '#38bdf8');
-        cargoGrad.addColorStop(1, '#0369a1');
-        ctx.fillStyle = cargoGrad;
+        ctx.fillStyle = '#38bdf8';
         ctx.beginPath();
-        ctx.arc(-r * 0.85, 0, r * 0.46, 0, Math.PI * 2);
+        ctx.arc(-r * 0.85, 0, r * 0.52, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Harvester body
+      ctx.fillStyle =
+        u.factionId === 'martians'
+          ? '#f59e0b'
+          : u.factionId === 'gonn'
+          ? '#a855f7'
+          : '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing eye / visor
+      ctx.fillStyle = u.factionId === 'gonn' ? '#a3e635' : '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(r * 0.32, 0, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (u.factionId === 'martians') {
+      // ======================================================================
+      // MARTIANS COMBAT: Marine (Gauss Rifle) & Goliat (Twin Autocannons)
+      // ======================================================================
+      const isGoliath = u.name.toLowerCase().includes('goliat');
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.5;
+
+      if (isGoliath) {
+        // Goliat: Heavy mech shoulders + twin long autocannons
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.roundRect(r * 0.1, -r * 0.85, r * 1.25, r * 0.34, 2);
+        ctx.roundRect(r * 0.1, r * 0.51, r * 1.25, r * 0.34, 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#f59e0b' : '#fb7185';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.85, -r * 0.78, r * 1.7, r * 1.56, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#2563eb' : '#9f1239';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.58, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Marine: Chunky blue power armor pauldrons + Gauss rifle + glowing visor
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.roundRect(r * 0.2, -r * 0.25, r * 1.22, r * 0.45, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#2563eb' : '#e11d48';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // T-Visor
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.roundRect(r * 0.15, -r * 0.45, r * 0.48, r * 0.9, 3);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (u.factionId === 'gonn') {
+      // ======================================================================
+      // GONN COMBAT: Zergling (Scythe Claws) & Hidralisco (Spined Serpent)
+      // ======================================================================
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.5;
+
+      if (u.isRanged) {
+        // Hidralisco: Wide flared head crest + acid spines
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.moveTo(r * 0.3, -r * 0.65);
+        ctx.lineTo(r * 1.35, -r * 0.2);
+        ctx.lineTo(r * 0.3, -r * 0.1);
+        ctx.moveTo(r * 0.3, r * 0.65);
+        ctx.lineTo(r * 1.35, r * 0.2);
+        ctx.lineTo(r * 0.3, r * 0.1);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#7e22ce' : '#be123c';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.95, 0);
+        ctx.lineTo(-r * 0.1, -r * 0.95);
+        ctx.lineTo(r * 0.88, 0);
+        ctx.lineTo(-r * 0.1, r * 0.95);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Zergling: Fast predator with twin bone sickles
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.moveTo(r * 0.2, -r * 0.55);
+        ctx.lineTo(r * 1.38, -r * 0.15);
+        ctx.lineTo(r * 0.4, -r * 0.05);
+        ctx.moveTo(r * 0.2, r * 0.55);
+        ctx.lineTo(r * 1.38, r * 0.15);
+        ctx.lineTo(r * 0.4, r * 0.05);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#9333ea' : '#e11d48';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.92, r * 0.74, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Glowing acid-green Zerg eyes
+      ctx.fillStyle = '#a3e635';
+      ctx.beginPath();
+      ctx.arc(r * 0.35, -r * 0.26, r * 0.22, 0, Math.PI * 2);
+      ctx.arc(r * 0.35, r * 0.26, r * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // ======================================================================
+      // QENTAURI COMBAT: Zealot (Twin Psi-Blades) & Dragón (4-Legged Walker)
+      // ======================================================================
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.5;
+
+      if (u.isRanged) {
+        // Dragón (Dragoon): 4 mechanical golden legs + central cyan energy core
+        ctx.fillStyle = '#b45309';
+        for (const a of [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75]) {
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, r * 0.32, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPlayer ? '#22d3ee' : '#fb7185';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.46, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Zealot: Golden templar armor + twin glowing cyan Psi-Blades
+        ctx.fillStyle = '#22d3ee';
+        ctx.beginPath();
+        ctx.moveTo(r * 0.2, -r * 0.72);
+        ctx.lineTo(r * 1.45, -r * 0.28);
+        ctx.lineTo(r * 0.35, -r * 0.22);
+        ctx.closePath();
+        ctx.moveTo(r * 0.2, r * 0.72);
+        ctx.lineTo(r * 1.45, r * 0.28);
+        ctx.lineTo(r * 0.35, r * 0.22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#67e8f9';
+        ctx.beginPath();
+        ctx.arc(r * 0.32, 0, r * 0.28, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (u.role === 'ranged') {
-      // Twin plasma rifle / rail barrel
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillRect(r * 0.25, -2.2, r * 1.15, 4.4);
-      ctx.fillStyle = primary;
-      ctx.beginPath();
-      ctx.arc(r * 1.38, 0, 2.4, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (u.role === 'siege') {
-      // Heavy armored treads/legs + twin siege thermal cannons
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(-r * 0.75, -r * 0.92, r * 1.5, r * 0.34);
-      ctx.fillRect(-r * 0.75, r * 0.58, r * 1.5, r * 0.34);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(r * 0.25, -r * 0.62, r * 1.05, 3.8);
-      ctx.fillRect(r * 0.25, r * 0.62 - 3.8, r * 1.05, 3.8);
-    } else {
-      // Melee energy blades / scythe claws
-      ctx.strokeStyle = primary;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(r * 0.35, -r * 0.58);
-      ctx.lineTo(r * 1.32, -r * 0.18);
-      ctx.moveTo(r * 0.35, r * 0.58);
-      ctx.lineTo(r * 1.32, r * 0.18);
-      ctx.stroke();
     }
-
-    // 2. 3D-shaded faction hull / carapace / armor body
-    const bodyGrad = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
-    if (u.factionId === 'gonn') {
-      bodyGrad.addColorStop(0, isPlayer ? '#c084fc' : '#fda4af');
-      bodyGrad.addColorStop(0.55, isPlayer ? '#6b21a8' : '#9f1239');
-      bodyGrad.addColorStop(1, '#1e0936');
-    } else if (u.factionId === 'martians') {
-      bodyGrad.addColorStop(0, isPlayer ? '#93c5fd' : '#fda4af');
-      bodyGrad.addColorStop(0.55, isPlayer ? '#1e40af' : '#9f1239');
-      bodyGrad.addColorStop(1, '#0f172a');
-    } else {
-      bodyGrad.addColorStop(0, '#fef08a');
-      bodyGrad.addColorStop(0.55, isPlayer ? '#ca8a04' : '#be123c');
-      bodyGrad.addColorStop(1, '#271705');
-    }
-
-    ctx.fillStyle = bodyGrad;
-    ctx.strokeStyle = '#090d16';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    if (u.role === 'siege') {
-      ctx.roundRect(-r * 0.85, -r * 0.72, r * 1.7, r * 1.44, 4);
-    } else {
-      ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
-    }
-    ctx.fill();
-    ctx.stroke();
-
-    // 3. Glowing visor / compound eyes / psionic crystal core facing forward
-    ctx.fillStyle = isPlayer ? faction.secondaryColor : '#fecdd3';
-    ctx.beginPath();
-    ctx.arc(r * 0.34, 0, r * 0.28, 0, Math.PI * 2);
-    ctx.fill();
 
     ctx.restore();
 
+    // Bold Kingdom Rush unit HP bar
     if (u.hp < u.maxHp) {
-      const hpW = Math.max(18, r * 2.1);
+      const hpW = Math.max(20, r * 2.2);
       const ratio = Math.max(0, u.hp / u.maxHp);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fillStyle = ink;
       ctx.beginPath();
-      ctx.roundRect(-hpW / 2, -r - 9, hpW, 4.5, 2);
+      ctx.roundRect(-hpW / 2 - 1, -r - 10, hpW + 2, 6, 3);
       ctx.fill();
       ctx.fillStyle = isPlayer ? '#4ade80' : '#fb7185';
       ctx.beginPath();
-      ctx.roundRect(-hpW / 2, -r - 9, hpW * ratio, 4.5, 2);
+      ctx.roundRect(-hpW / 2, -r - 9, hpW * ratio, 4, 2);
       ctx.fill();
     }
 

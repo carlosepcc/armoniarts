@@ -106,6 +106,7 @@ export interface FactionRoleSkin {
   unitName?: string;
   description: string;
   visualStyle: 'gonn_hive' | 'martian_bunker' | 'qentauri_pylon';
+  unitOverrides?: Partial<UnitArchetypeConfig>;
 }
 
 export interface FactionConfig {
@@ -197,6 +198,14 @@ export interface CardDefinition {
   spawnCount?: number;
   unitArchetype?: UnitArchetypeConfig;
   structureAttributes?: FundamentalAttributes;
+  /**
+   * For defensive structures: list of physical domains this tower can target (e.g. ['ground', 'water', 'air']).
+   */
+  targetDomains?: TraversalDomain[];
+  /**
+   * For defensive structures: whether each attack is strictly single-target (splashRadius = 0).
+   */
+  singleTargetOnly?: boolean;
   spellRadiusTiles?: number;
   spellPower?: number;
   spellEffect?: 'orbital_strike' | 'overcharge_shield';
@@ -231,6 +240,8 @@ export interface StructureEntity {
   name: string;
   isCitadel: boolean;
   isDefenseTower: boolean;
+  targetDomains?: TraversalDomain[];
+  singleTargetOnly?: boolean;
   anchorCol: number;
   anchorRow: number;
   footprintOffsets: TileOffset[];
@@ -288,6 +299,7 @@ export interface ProjectileEntity {
   y: number;
   targetX: number;
   targetY: number;
+  targetUnitId?: string;
   speed: number;
   damage: number;
   color: string;
